@@ -1,0 +1,5 @@
+hf_id: Qwen/Qwen3-1.7B
+local_path: /shared-ro/models/Qwen3-1.7B
+dtype: bfloat16
+attn_impl: flash_attention_2
+max_model_len: 4096

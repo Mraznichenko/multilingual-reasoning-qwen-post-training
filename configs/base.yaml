@@ -1,0 +1,63 @@
+# Hydra base config — composed by `python -m flab.pipelines.<entry> ...`.
+defaults:
+  - model: qwen3_17b
+  - data: multilingual_success_recipe_sft
+  - training: multilingual_selected_qlora
+  - domain: multilingual_nothink_direct
+  - _self_
+
+seed: 42
+run_id: ${now:%Y%m%d_%H%M%S}
+
+# All training/eval output goes under /scratch on the pod. Override locally via
+# FLAB_SCRATCH env var.
+output_dir: ${oc.env:FLAB_SCRATCH,/scratch}/checkpoints/${domain.name}/${training.recipe}/${run_id}
+
+wandb:
+  project: flab-cs552
+  entity: cs-552-2026-flab  # team wandb org; create it once at https://wandb.ai/orgs
+  mode: null              # null | online | offline | disabled
+  tags: []                # extra tags; domain:<name> and recipe:<recipe> are auto-added
+  notes: null
+
+eval:
+  model_dir: null
+  rows_source: samples  # samples | data
+  method: null       # null = CI method for domain; e.g. boxed for knowledge
+  system_prompt: null  # null mirrors CI: no system message at inference
+  use_domain_system_prompt: false  # diagnostic only; not CI-equivalent
+  force_domain_template: false  # false mirrors CI: use checkpoint template as saved
+  n: 8
+  temperature: 0.7
+  top_p: 0.95
+  max_model_len: 4096
+  max_tokens: 4096
+  samples_dir: null   # default = repo's validation_samples/
+
+push:
+  model_dir: null
+  base_model_dir: null
+
+es:
+  base_model_dir: null       # path to an SFT checkpoint to seed ES with
+  data: null                 # optional: override cfg.data for the ES eval pass
+
+hf_push:
+  enabled: false
+  org: cs-552-2026-flab
+  repo: null          # default = ${hf_push.org}/${domain.name}_model
+  private: false
+  vllm_validate: true
+  commit_message: null
+
+validate_after_train: false
+vllm_validate: true
+
+# Hydra runtime settings — keep stdout uncluttered, sink to the run dir.
+hydra:
+  run:
+    dir: ${output_dir}/hydra
+  sweep:
+    dir: ${output_dir}/hydra_sweep
+  job:
+    chdir: false

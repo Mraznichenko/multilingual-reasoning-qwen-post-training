@@ -1,0 +1,11 @@
+name: global_mmlu_shuffled_eval
+loader: load_global_mmlu
+kwargs:
+  limit: null
+  split: dev
+  languages: [it, es, zh, ru, hi]
+  target_format: label
+  include_answer_cue: false
+  shuffle_options: true
+  cultural_sensitivity_labels: null
+  seed: 2601

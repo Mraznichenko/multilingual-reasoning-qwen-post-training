@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flab"
+version = "0.1.0"
+description = "FLAB — EPFL CS-552 MNLP S26 multilingual post-training code."
+requires-python = ">=3.10"
+readme = "README.md"
+
+# Most runtime deps are provided by the course Docker image
+# (ayushkumartarun/course-cs-552-standard:v1) — torch, transformers, trl, peft,
+# vllm, datasets, accelerate, deepspeed, hydra-core, wandb, huggingface_hub,
+# flash-attn. Keep the heavy CUDA stack out of project metadata so an editable
+# install does not try to re-resolve it inside every pod.
+#
+# bitsandbytes is the exception: the stock image ships an old version that is
+# incompatible with our multilingual QLoRA jobs, so we declare the minimum
+# version the project actually needs and install it explicitly in submit_train.sh.
+dependencies = ["bitsandbytes>=0.49.2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pytest-xdist"]
+# Local stubs/typing dependencies so Pyright resolves them without needing the GPU extensions:
+local = [
+    "torch",
+    "transformers",
+    "trl",
+    "peft",
+    "vllm",
+    "datasets",
+    "accelerate",
+    "deepspeed",
+    "hydra-core",
+    "wandb",
+    "huggingface_hub"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-dir]
+"" = "src"

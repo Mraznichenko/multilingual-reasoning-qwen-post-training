@@ -1,0 +1,10 @@
+name: mmlu_prox_eval
+loader: load_mmlu_prox
+kwargs:
+  limit: null
+  split: test
+  lite: true
+  languages: [it, es, zh, ru, hi]
+  target_format: label
+  include_answer_cue: true
+  seed: 0

@@ -1,0 +1,10 @@
+name: include_eval
+loader: load_include
+kwargs:
+  split: validation
+  target_format: label
+  include_answer_cue: false
+  languages: [it, es, zh, ru, hi]
+  limit: null
+  streaming: false
+  seed: 0

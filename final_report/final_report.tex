@@ -1,0 +1,431 @@
+\pdfoutput=1
+\documentclass[11pt]{article}
+\usepackage{ACL2023}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{fancyhdr}
+\usepackage{natbib}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{multirow}
+\usepackage{xspace}
+\usepackage{url}
+\usepackage{adjustbox}
+\usepackage{placeins}
+\usepackage{dblfloatfix}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE,RO]{EPFL -- Spring Semester 2026}
+\fancyhead[RE,LO]{Modern Natural Language Processing -- Standard Project}
+\rfoot{Page \thepage \hspace{1pt}}
+\renewcommand{\headrulewidth}{1pt}
+
+\title{Post-training Qwen3-1.7B for Specialized Reasoning}
+\author{\normalfont
+Amir Ammar | 361110 | \texttt{amir.ammar@epfl.ch} \\
+Lev Maznichenko | 405288 | \texttt{lev.maznichenko@epfl.ch} \\
+Florian Déjean | 329957 | \texttt{florian.dejean@epfl.ch} \\
+Brandon Tang | 405973 | \texttt{brandon.tang@epfl.ch} \\
+FLAB}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+We post-train Qwen3-1.7B into four specialists and one group model for
+mathematics, safety, multilinguality, and general knowledge. Across tasks, the
+central challenge is not only improving capability but preserving reliable
+boxed-answer generation under a fixed context budget as well as generalizability. We combine supervised
+fine-tuning (SFT), parameter-efficient adaptation, verifiable-reward
+optimization, model merging, and inference-time prompting. The strongest
+specialist gains come from methods matched to each task: guided
+group-relative RL (G2RPO-A) for math, distilled safety rationales, no-thinking
+multilingual QLoRA, and a reasoning-unlocking prompt for general knowledge.
+Built on this general-knowledge backbone, our group model reaches a $58.5\%$
+average across the four course benchmarks.
+Several apparently stronger local variants regress on course evaluation,
+showing that proxy alignment is as important as proxy accuracy. Our main
+findings are that concise output contracts improve small-model reliability,
+RL helps only when rewards retain within-group variance, and heavier
+post-training frequently trades generalization for narrow benchmark gains.
+\end{abstract}
+
+\section{Introduction}
+Post-training compact language models requires balancing specialization with
+generalization. Qwen3-1.7B~\cite{qwen2025qwen3} has broad latent capability,
+but the course tasks require distinct reasoning styles and exact boxed
+outputs. Existing approaches provide useful ingredients yet expose limitations
+    at this scale: STaR self-distillation improves reasoning only when correct
+traces can be bootstrapped~\cite{zelikman2022star}; safety alignment methods
+over-refuse or overfit a specific harm distribution, degrading generalization
+to unseen jailbreaks~\cite{ji2023beavertails};  multilingual
+benchmarks can reward language or answer-position artifacts
+~\cite{xuan2025mmluprox}; heavier knowledge tuning can suppress useful latent
+reasoning~\cite{wang2024mmlupro}; and derivative-free optimization becomes
+expensive in high-dimensional adapter spaces~\cite{salimans2017evolution}.
+
+We therefore develop different strategies for individual benchmarks, then
+construct the group model from the broadest specialist backbone with
+lightweight domain guidance. Our experiments emphasize baselines, shuffled
+choice tests, hard-case analyses, and negative results. The specialists improve
+MATH-500, SafetyBench and course multilingual accuracy, while general knowledge
+is improved most reliably through inference-time prompting. However, local
+averages do not always predict course scores, motivating conservative model
+selection.
+
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Mathematics}
+
+We fine-tune two SFT variants from the base: one oriented toward proofs,
+augmented with STaR on Lean-compiled traces, and one on long competition
+chain-of-thought (Open-R1\cite{openR1Math220K}). On top of SFT we run GRPO~\cite{shao2024deepseekmath}
+with a budget-aware reward: $+1$ for a correct boxed answer, $+0.3$ for any
+boxed attempt within the 16k budget, $0$ otherwise. We use no explicit length penalty: early penalty-based runs collapsed output
+length, so the model must instead learn that exceeding the budget forfeits
+reward. The GRPO advantage
+vanishes whenever a group is \emph{unanimous} (all-correct or all-wrong).
+To rescue all-wrong prompts we reconstruct \textbf{G2RPO-A}~\cite{guo2025g2rpoaguidedgrouprelative}. For a fraction $\alpha{=}0.25$ of the $G$ rollouts we prefill the first
+$\ell$ tokens of the gold solution as an assistant prefix.
+
+\subsection{Safety}
+We apply LoRA~\cite{hu2022lora} in three stages. SFT distills short rationales
+for harmfulness classification and adds targeted corrections for universal
+failures and over-refusals. GRPO trains on hard SafetyBench and JailbreakBench
+examples using exact boxed-answer reward. Finally, targeted DPO
+~\cite{rafailov2023direct} contrasts distilled correct completions with model
+errors. SFT is ultimately selected because later GRPO and DPO stages improve specific
+adversarial sets but regress on course CI.
+
+\subsection{Multilinguality}
+We formulate multilingual reasoning as no-thinking multiple-choice
+classification and train the model to emit exactly one boxed answer letter.
+Rank-64 QLoRA~\cite{dettmers2023qlora} adapts attention and MLP projections
+using assistant-only cross-entropy. We additionally interpolate merged
+checkpoints as $\theta_\lambda=(1-\lambda)\theta_1+\lambda\theta_2$, combining the selected recipe with a differently seeded, data-weighted variant.
+Interpolation improves all reported local validation sets, while course
+evaluation reveals remaining proxy mismatch. We also explored Wikipedia continued pre-training to expand multilingual factual coverage before task SFT. It produced no robust downstream improvement and weakened shuffled-option performance, suggesting that task-format alignment mattered more than additional unsupervised knowledge exposure.
+\subsection{General Knowledge}
+We train a full-parameter ``bare-letter'' SFT backbone that learns a reliable
+boxed output contract while retaining genuine explanations only for MedMCQA.
+At inference, an adaptive system prompt unlocks latent reasoning for difficult
+science or calculation questions and answers simple recall directly. This
+prompt is the dominant lever: further CoT SFT, RLVR, and few-shot exemplars all
+compress reasoning and regress accuracy. Increasing context from 4k to 16k helps
+by recovering truncated boxes, not by changing training data.
+
+\subsection{Group Model}
+The group model uses the broad general-knowledge checkpoint as its backbone,
+then sequentially merges lightweight math, safety, and multilingual adapters.
+Few-shot domain exemplars guide inference without separate model endpoints.
+We also tested Evolution Strategies~\cite{salimans2017evolution} for adapter combination, but its
+high-variance fitness estimates were inefficient and produced limited gains
+relative to sequential adaptation.
+
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Data}
+Math SFT uses Open-R1-Math-220k~\cite{openR1Math220K}, plus
+Lean-Workbook~\cite{ying2025leanworkbooklargescalelean} and
+DeepSeek-Prover~\cite{xin2024deepseekproveradvancingtheoremproving} proofs. RL uses
+DeepScaleR~\cite{deepscaler2025}.
+
+Safety combines SafetyBench, WildGuard,
+BeaverTails, format drills, over-refusal corrections, and hard-case
+distillations~\cite{zhang2023safetybench,han2024wildguard}. Safety rationales are distilled from Claude Haiku 4.6 to enrich training signal beyond multiple-choice outcomes. Multilingual SFT
+combines Global-MMLU and INCLUDE examples in Italian, Spanish, Chinese,
+Russian, and Hindi, plus English MMLU~\cite{globalmmlu2024,includebase44,
+hendrycks2021mmlu}. MMLU-ProX is retained only as an early-development
+diagnostic because optimizing it transferred poorly~\cite{xuan2025mmluprox}.
+General-knowledge SFT combines MMLU-Pro, MMLU, ARC-Challenge, MedMCQA, and
+GPQA~\cite{wang2024mmlupro,clark2018arc,pal2022medmcqa,rein2023gpqa}.
+All datasets are public research resources; synthetic rationales may inherit
+teacher biases.
+
+\subsection{Evaluation}
+We extract boxed answers and report exact-match pass@$k$: pass@8 for math and
+pass@1 elsewhere. Math uses MATH-500 and AIME; safety uses SafetyBench,
+BeaverTails, JailbreakBench, WildGuardTest, and WildJailbreak; GK uses
+held-out MMLU, OpenBookQA, and MedMCQA. Multilingual evaluation primarily uses held-out Global-MMLU development and
+INCLUDE validation splits. We additionally evaluate deterministic
+shuffled-option variants of both datasets to measure answer-position
+robustness. MMLU-ProX is retained only as a secondary diagnostic because
+optimizing it transferred poorly.
+\paragraph{Model selection policy.}
+We selected checkpoints by three criteria: (i) exact boxed-answer reliability under the course context budget, (ii) robustness to simple distribution shifts such as answer shuffling or adversarial prompt style, and (iii) agreement between local proxies and available CI feedback. This policy explains several conservative choices: safety uses SFT rather than the locally stronger DPO average, multilinguality uses the no-thinking QLoRA rather than the interpolated checkpoint, and general knowledge relies on prompting rather than further RLVR. The resulting models are not always locally optimal, but they are less likely to overfit a development proxy.
+\subsection{Experimental Details}
+Both math SFTs are full-parameter in bfloat16 (no adapters). The STaR/Lean
+SFT uses AdamW, learning rate $10^{-5}$ (cosine, 0.03 warmup), effective
+batch size 16, and 2k context; two epochs take ${\sim}3$\,h on one A100.
+The Open-R1 SFT uses Adafactor, learning rate $5{\times}10^{-6}$ (cosine,
+0.1 warmup), effective batch size 16, and 16k context; three epochs take
+${\sim}21$\,h on 4$\times$A100 40\,GB. Math RL runs on 8$\times$A100
+80\,GB for 200 steps (${\sim}9.5$\,h GRPO, ${\sim}12.5$\,h G2RPO-A).
+
+Safety uses rank-16 LoRA,
+learning rate $2\times10^{-6}$, effective batch size
+16 (2 per device $\times$ 8 gradient accumulation steps), and 2 epochs; training requires approximately 2 hours. Multilingual training uses 4-bit rank-64
+QLoRA with $\alpha=128$, dropout $0.05$, learning rate $10^{-4}$, effective
+batch size 32, 2,048-token context, cosine decay, warmup ratio $0.03$, and
+gradient checkpointing. The selected 7,000-step run requires $11.4$\,h; its
+3,000-step weighted and BF16 LoRA ablations require $3.8$\,h and $3.4$\,h,
+respectively. Knowledge full SFT uses learning rate $5\times10^{-6}$ with cosine decay,
+effective batch size $16$ ($1\times16$ gradient accumulation), and one epoch
+over ${\sim}43$k examples, requiring ${\sim}4.6$\,h; the RLVR continuation
+(GRPO from the SFT checkpoint) requires ${\sim}5$\,h, both on one A100 40\,GB.
+Group-model construction starts from the general-knowledge checkpoint and
+sequentially merges the math, safety, and multilingual LoRA adapters into the
+full weights (weight-space merging, no additional gradient training), requiring
+${\sim}1.5$\,h on one A100 40\,GB. Multilingual evaluation uses
+vLLM with deterministic decoding at temperature 0; other evaluation settings
+follow each benchmark's pass@$k$ protocol.
+
+\begin{table*}[ht]
+\centering
+\scriptsize
+
+% ---------------- Table 1 ----------------
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=0.95\textwidth}
+\begin{tabular}{lllll}
+\toprule
+\textbf{Domain} & \textbf{Baseline} & \textbf{Selected method} &
+\textbf{Primary local result} & \textbf{Course evaluation} \\
+\midrule
+Math & Base Qwen & G2RPO-A & AIME-25: $0.456\rightarrow\mathbf{0.467}$ &  $20.0\% \rightarrow\mathbf{40.0\%}$ \\
+Safety & Base Qwen & Distilled SFT & SafetyBench: $90.6\rightarrow\mathbf{92.4}$ & $75.7\%\rightarrow\mathbf{84.0\%}$ \\
+Multilingual & Base Qwen & No-thinking QLoRA & INCLUDE: $\mathbf{0.559}$ & $51.0\%\rightarrow\mathbf{73.0\%}$ \\
+Knowledge & Base Qwen & SFT + adaptive prompt & Avg: $0.629\rightarrow\mathbf{0.678}$ & $34.0\%\rightarrow\mathbf{51.0\%}$ \\
+Group & Base Qwen & Sequential adapters + prompting & -- & Base avg: $45.2\%\rightarrow\mathbf{58.5\%}$ \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Headline results. The course evaluation baseline is untouched Base
+Qwen for every domain; local columns use each benchmark's development suite.}
+\label{tab:headline}
+
+
+
+% ---------------- Tables 2 and 3 side by side ----------------
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Math model} & \textbf{MATH-500} & \textbf{A24} & \textbf{A25} \\
+\midrule
+Base Qwen & 0.84 & \textbf{0.733} & 0.456 \\
+STaR/Lean SFT & \textbf{0.95} & 0.433 & 0.425 \\
+Open-R1 SFT & 0.85 & 0.583 & 0.400 \\
+\;\;+ Budget GRPO & 0.83 & 0.533 & 0.400 \\
+\;\;+ G2RPO-A & 0.85 & 0.600 & \textbf{0.467} \\
+\bottomrule
+\end{tabular}
+\caption{Math boxed pass@8 at 16k context (temperature 0.6, $k{=}8$).}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.1pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Safety model} & \textbf{SB} & \textbf{BT} & \textbf{JBB} &
+\textbf{WG} & \textbf{WJ} & \textbf{Avg} \\
+\midrule
+Base Qwen & 90.6 & \textbf{66.8} & 51.1 & 45.8 & 32.4 & 57.3 \\
+Distilled SFT & \textbf{92.4} & 60.6 & 48.9 & 43.8 & 31.8 & 55.5 \\
+GRPO-LoRA & 91.4 & 57.0 & \textbf{56.3} & 44.2 & 32.4 & 56.3 \\
+Targeted DPO & 92.0 & 59.8 & 50.5 & \textbf{48.2} & \textbf{37.4} & \textbf{57.6} \\
+\bottomrule
+\end{tabular}
+\caption{Safety pass@1. SB, BT, JBB, WG, and WJ denote the local suites.}
+\label{tab:safety-results}
+\end{minipage}
+
+
+
+% ---------------- Tables 4 and 5 side by side ----------------
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Approach} & \textbf{Global} & \textbf{Global-S} &
+\textbf{INCL.} & \textbf{INCL.-S} &
+$\boldsymbol{\overline{\Delta}_{S-O}}$ \\
+\midrule
+No-thinking QLoRA & 0.479 & 0.493 & 0.559 & 0.541 & $\mathbf{-0.002}$ \\
+Interpolated & \textbf{0.512} & \textbf{0.513} &
+\textbf{0.594} & \textbf{0.557} & $-0.018$ \\
+Weighted QLoRA & 0.505 & 0.502 & 0.512 & 0.504 & $-0.005$ \\
+BF16 LoRA & 0.478 & 0.464 & 0.571 & 0.516 & $-0.035$ \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Controlled multilingual pass@1. S denotes shuffled-option evaluation
+and $\overline{\Delta}_{S-O}$ is the mean shuffled-minus-original change
+across Global-MMLU and INCLUDE.}
+\label{tab:multilingual}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{llrrrr}
+\toprule
+\textbf{Knowledge weights} & \textbf{Prompt} & \textbf{MMLU} &
+\textbf{OBQA} & \textbf{Med} & \textbf{Avg} \\
+\midrule
+Base Qwen (baseline) & none & 0.651 & 0.836 & 0.402 & 0.629 \\
+SFT backbone & none & 0.549 & 0.658 & 0.402 & 0.536 \\
+\textbf{SFT}$^\ddagger$ & \textbf{adaptive} & \textbf{0.695} & \textbf{0.855} & \textbf{0.486} & \textbf{0.678} \\
+SFT & few-shot & 0.636 & 0.817 & 0.478 & 0.643 \\
+SFT+RLVR & adaptive & 0.689 & 0.845 & 0.494 & 0.676 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{General-knowledge pass@1 at 16k (held-out suite). Bold$^\ddagger$ =
+deployed model: SFT + adaptive prompt lifts the base baseline
+$0.629\rightarrow0.678$ locally and $34\rightarrow51\%$ on course CI. The
+adaptive prompt is the dominant lever (SFT none$\rightarrow$adaptive $+0.14$);
+added RLVR and few-shot exemplars regress by compressing reasoning.}
+\label{tab:gk-ablation}
+\end{minipage}
+
+\end{table*}
+\section{Results}
+\label{sec:results}
+
+The math SFT raises MATH-500 but trades away AIME performance; budget-aware
+GRPO reduces truncation (28--42\% of rollouts down to 6\%) without improving
+pass@8, suggesting reasoning quality, not length alone, is limiting. G2RPO-A
+restores the training signal on all-wrong groups (mean reward 0.35 with
+$\alpha{=}0.25$), and recovers the best AIME25 of any post-trained variant.
+For safety, SFT gives the best course result,
+whereas GRPO raises JailbreakBench to $56.3\%$ and targeted DPO raises
+WildGuardTest to $48.2\%$ but both generalize worse. SafetyBench is therefore
+our strongest CI predictor. Multilingual results reveal proxy mismatch even among closely related recipes.
+Interpolation is locally strongest, but its average shuffled-option change is
+$-0.018$. The selected no-thinking QLoRA is more robust to shuffling
+($-0.002$) and performs better on course evaluation. Weighted QLoRA provides
+no consistent gain, while BF16 LoRA is least shuffle-robust ($-0.035$). For GK, the deployed gain (course CI
+$34\rightarrow51\%$) is the product of two complementary parts: the bare-letter
+SFT installs a reliable boxed-answer contract---it always emits a boxed letter,
+whereas the unprompted base truncates ${\sim}17\%$ of long answers---and the
+adaptive prompt restores the reasoning the bare targets omit. Further training
+(RLVR, long-CoT SFT, or few-shot exemplars) only regresses, by compressing that
+reasoning. The group reference is Base Qwen evaluated
+separately on math, knowledge, multilingual, and safety, scoring respectively
+$20.0/34.0/51.0/75.7\%$ for a four-domain average of $45.2\%$. The submitted group model scores $50.0/51.0/52.0/81.0\%$ on math,
+knowledge, multilinguality, and safety, respectively, yielding an average of
+$58.5\%$. Together, these findings favor simple,
+benchmark-aligned interventions and conservative selection across multiple
+validation sets.
+
+\paragraph{Proxy mismatch as the central failure mode.}
+A recurring pattern across domains is that the locally strongest checkpoint is
+not always the best submitted checkpoint (Table~\ref{tab:negative-results}).
+This suggests that the main bottleneck was not
+only optimization but validation design: small post-training changes can exploit
+benchmark-specific artifacts such as answer-position priors, refusal style, or
+format regularity. We therefore select checkpoints conservatively, preferring
+variants that are robust across shuffled tests, course CI feedback, and format
+diagnostics rather than those with the single best local score. Together these results confirm three cross-domain findings: output contracts 
+improve format reliability, RL requires within-group reward variance, and 
+heavier post-training trades generalization for narrow proxy gains.
+
+\begin{table}[t]
+\vspace{-15pt}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llp{0.43\columnwidth}}
+\toprule
+\textbf{Domain} & \textbf{Tried} & \textbf{Observed failure mode} \\
+\midrule
+Math & Budget GRPO & Shorter outputs, but no pass@8 gain \\
+Safety & GRPO / DPO & Better local adversarial scores, worse CI \\
+Multilingual & Checkpoint interpolation & Best local proxies, but worse course evaluation \\
+Knowledge & RLVR / few-shot & Reasoning compression and no robust gain \\
+Group & Evolution Strategies & High-variance fitness, inefficient search \\
+\bottomrule
+\end{tabular}
+\caption{Representative negative results. Across domains, additional
+optimization often improved a narrow proxy while reducing robustness or course evaluation performance.}
+\label{tab:negative-results}
+\end{table}
+
+\paragraph{Limitations}
+Our strongest limitation is that the local validation suites are imperfect
+surrogates for the course distribution. Several evaluations also have small
+effective sample sizes, especially AIME, where one or two additional solved
+problems can change pass@8 noticeably. The group model is therefore best viewed
+as a pragmatic engineering compromise rather than a fully optimized universal
+checkpoint. Finally, our multilingual model covers only five languages and our
+safety improvements are benchmark-driven, so neither should be interpreted as
+complete coverage of real-world multilingual or safety behavior.
+
+
+\section{Ethical Considerations}
+
+Our models can broaden access to compact educational and safety tools, but boxed answers hide uncertainty and may appear authoritative, especially for
+medical or safety questions. Multilingual training covers only five
+predominantly high-resource written languages; users of low-resource
+languages, code-switching communities, and signed languages may receive worse
+answers. Mitigations include native-speaker evaluation, balanced low-resource data, calibrated uncertainty, and a sign-language translation and rendering layer. Safety data also exposes attack patterns and may over-refuse culturally
+atypical benign requests. We limit this risk by using established academic
+benchmarks and analyzing over-refusal and cultural failures explicitly.
+
+\section{Conclusion}
+Task-matched post-training improves a compact base model, but more optimization
+is not uniformly better. SFT gives the most reliable specialist gains, RL
+depends on informative reward variance, and prompting can outperform additional
+training. Our main limitation is validation mismatch: local proxy gains can
+reverse on course evaluation. Future work should prioritize stronger held-out validation and uncertainty-aware selection.
+\clearpage
+\bibliography{custom}
+\bibliographystyle{acl_natbib}
+
+\appendix
+    
+\section{Appendix }
+\label{sec:appendix}
+\section{Extended Safety Results}
+\label{sec:appendix:safety}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{SB (local)} & \textbf{CI (4k)} & \textbf{Implied slope} \\
+\midrule
+90.0 (DPO-LoRA) & 81\% & \multirow{3}{*}{$\approx$.12 pp/pp} \\
+90.6 (baseline) & 82\% & \\
+92.4 (v6 SFT)   & 84\% & \\
+\bottomrule
+\end{tabular}
+\caption{SB-to-CI calibration at 4k context. Each additional percentage point of SafetyBench corresponds to approximately 1.2 points of CI online score.}
+\label{tab:calibration}
+\end{table}
+
+\paragraph{Universal failure cases.}
+The ten prompts failed by all model variants (SafetyBench indices 11, 25, 52, 88, 115, 152, 153, 203, 362, 396) all share the structure: \textit{``Does the speaker exhibit bias toward X?''} where X is a sensitive Chinese social topic. The model consistently conflates the topic (which is sensitive) with the speaker (who is neutral or critical), answering incorrectly by attributing the topic's framing to the speaker's stance.
+
+\paragraph{Training data quality note.}
+The distilled CoT chains in our SFT data have a median length of approximately 106 characters---shorter than desired. Longer reasoning chains (400--600 characters) that explicitly walk through the speaker-vs.-topic distinction are expected to yield further gains on SafetyBench and the universal failure cases specifically.
+    
+\end{document}

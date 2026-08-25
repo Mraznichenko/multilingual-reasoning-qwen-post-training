@@ -1,0 +1,29 @@
+name: multilingual_success_recipe_sft
+loader: build_multilingual_success_recipe_sft
+kwargs:
+  # Faithful success.zip-style SFT mix:
+  # INCLUDE + capped Global-MMLU bulk + Global-MMLU-CS + English MMLU,
+  # variable-k augmented to 2..20 options. No MMLU-ProX training rows.
+  include_limit: null
+  include_split: test
+  include_weight: 4
+  include_regional_features: null
+
+  global_mmlu_bulk_cap_per_language: 4000
+  global_mmlu_split: test
+  global_mmlu_bulk_weight: 1
+  global_mmlu_cs_weight: 5
+
+  mmlu_en_limit: null
+  mmlu_en_split: test
+  mmlu_en_weight: 1
+
+  validation_repeat: 100
+  languages: [it, es, zh, ru, hi]
+  min_options: 2
+  max_options: 20
+
+  # The SFT trainer uses training.weighted_sampler=language for this run.
+  language_balance: false
+  max_total_tokens: 2048
+  seed: 0

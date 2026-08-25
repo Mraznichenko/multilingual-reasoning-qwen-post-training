@@ -1,0 +1,13 @@
+name: multilingual
+thinking_mode: false
+benchmark: multilingual
+languages: [it, es, zh, ru, hi]
+target_format: boxed
+max_options: 20
+reward_fn: multilingual
+
+# No-think variant for direct MCQ selection. Keep the instruction explicit but
+# avoid asking for visible reasoning: Qwen no-think mode plus boxed-only SFT
+# targets should learn a calibrated classifier, not a truncated CoT model.
+system_instruction: "Choose the best option. Do not write an explanation. Return exactly one final answer in the form \\boxed{LETTER}."
+template_boxed_instruction: "Choose the best option. Do not write an explanation. Return exactly one final answer in the form \\boxed{LETTER}."

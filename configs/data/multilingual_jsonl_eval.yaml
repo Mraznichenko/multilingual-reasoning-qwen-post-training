@@ -1,0 +1,6 @@
+name: multilingual_jsonl_eval
+loader: load_multilingual_sft_jsonl
+kwargs:
+  path: null
+  limit: null
+  seed: 0
